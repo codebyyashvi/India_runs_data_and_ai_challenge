@@ -107,105 +107,88 @@ def detect_honeypot(cand):
     cid = cand.get('candidate_id', '')
     if cid in HONEYPOTS:
         return True, "known_honeypot_id"
-        
+
     profile = cand.get('profile', {})
     yoe = profile.get('years_of_experience', 0.0)
     skills = cand.get('skills', [])
     career_history = cand.get('career_history', [])
     redrob_signals = cand.get('redrob_signals', {})
-    
-    # 1. Job Duration Mismatch
+
     for job in career_history:
         duration_yrs = job.get('duration_months', 0) / 12.0
-        if duration_yrs > yoe + 0.5: # 6 months tolerance
+        if duration_yrs > yoe + 0.5:
             return True, f"job_duration_mismatch_{job.get('company')}"
-            
-    # 2. Expert Skills with Zero Duration
+
     expert_skills = [s for s in skills if s.get('proficiency') == 'expert']
     if expert_skills and all(s.get('duration_months', 0) == 0 for s in expert_skills):
         return True, "expert_skills_zero_duration"
-        
-    # 3. Skill Contradiction (e.g. Expert NLP with 2 months experience)
+
     for skill in skills:
         prof = skill.get('proficiency', '').lower()
         dur = skill.get('duration_months', 0)
         if prof in ['expert', 'advanced'] and 0 < dur <= 2:
             return True, f"skill_contradiction_{skill.get('name')}"
-            
-    # 4. Excessive Expertise (e.g. 10+ expert skills with <= 3 yrs experience)
+
     expert_count = len(expert_skills)
     if expert_count >= 10 and yoe <= 3.0:
         return True, "excessive_expertise"
-        
-    # 5. Salary Anomalies (min > max)
+
     sal = redrob_signals.get('expected_salary_range_inr_lpa', {})
     if sal and sal.get('min', 0) > sal.get('max', 0):
         return True, "salary_anomaly"
-        
-    # 6. Unrealistic Career Progression (many senior roles in extremely short time)
+
     senior_titles = {'senior', 'lead', 'principal', 'head', 'manager', 'director', 'architect'}
     senior_count = sum(1 for job in career_history if any(w in job.get('title', '').lower() for w in senior_titles))
     if yoe <= 2.0 and senior_count >= 3:
         return True, "unrealistic_career_progression"
-        
+
     return False, None
 
 def evaluate_rules(cand, cand_text):
     skills = [s.get('name', '').lower() for s in cand.get('skills', [])]
     text_lower = cand_text.lower()
-    
-    # Check for Retrieval experience
+
     has_retrieval = any(term in text_lower for term in ["semantic search", "retrieval", "search ranking", "candidate matching", "hybrid search", "dense retrieval", "sparse retrieval", "information retrieval"])
     has_retrieval = has_retrieval or any("retrieval" in s or "search" in s for s in skills)
-    
-    # Check for Recommendation experience
+
     has_rec = any(term in text_lower for term in ["recommendation engine", "recommendation system", "recommendation systems", "recommendation engines", "personalized ranking", "relevance system", "relevance systems", "collaborative filtering"])
     has_rec = has_rec or any("recommendation" in s or "collaborative filtering" in s for s in skills)
-    
-    # Check for Vector DB experience
+
     has_vector_db = any(term in text_lower for term in ["pinecone", "milvus", "weaviate", "qdrant", "faiss", "elasticsearch", "opensearch", "chromadb"])
     has_vector_db = has_vector_db or any(s in ["pinecone", "milvus", "weaviate", "qdrant", "faiss", "elasticsearch", "opensearch"] for s in skills)
-    
-    # Check for Evaluation experience
+
     has_eval = any(term in text_lower for term in ["ndcg", "mrr", "map", "a/b testing", "ab testing", "evaluation framework", "evaluation frameworks", "evaluation metrics", "evaluation metric"])
     has_eval = has_eval or any(s in ["ndcg", "mrr", "map", "ab testing", "a/b testing"] for s in skills)
-    
-    # Check for Production ML experience
+
     has_prod = any(term in text_lower for term in ["model deployment", "inference system", "inference systems", "production pipeline", "production pipelines", "mlops", "production ml", "production machine learning", "shipped to production", "deployed to production"])
     has_prod = has_prod or any("mlops" in s or "deployment" in s or "production" in s for s in skills)
-    
+
     rule_score = (int(has_retrieval) + int(has_rec) + int(has_vector_db) + int(has_eval) + int(has_prod)) / 5.0
-    
-    # Gather matched systems for reasoning generator
+
     matched_systems = []
     if has_retrieval: matched_systems.append("retrieval systems")
     if has_rec: matched_systems.append("recommendation engines")
     if has_vector_db: matched_systems.append("vector databases")
     if has_prod: matched_systems.append("production ML pipelines")
     if has_eval: matched_systems.append("evaluation frameworks")
-    
+
     return rule_score, matched_systems
 
 def evaluate_behavioral(cand):
     signals = cand.get('redrob_signals', {})
-    
-    # Availability
+
     open_to_work = signals.get('open_to_work_flag', False)
     avail_score = 1.0 if open_to_work else 0.5
-    
-    # Recruiter response rate
+
     resp_rate = signals.get('recruiter_response_rate', 0.0)
     resp_score = resp_rate
-    
-    # Avg response time (sigmoid-like penalty)
+
     avg_time = signals.get('avg_response_time_hours', 0.0)
     time_score = 1.0 / (1.0 + avg_time / 24.0)
-    
-    # Interview reliability
+
     completion_rate = signals.get('interview_completion_rate', 0.0)
     interview_score = completion_rate
-    
-    # Activity date decay (baseline: 2026-06-15)
+
     last_active = signals.get('last_active_date', '')
     parsed_active = parse_date(last_active)
     if parsed_active:
@@ -218,12 +201,10 @@ def evaluate_behavioral(cand):
             activity_score = max(0.1, activity_score)
     else:
         activity_score = 0.5
-        
-    # Applications submitted in 30d
+
     apps = signals.get('applications_submitted_30d', 0)
     apps_score = min(1.0, apps / 5.0)
-    
-    # Notice period score
+
     notice = signals.get('notice_period_days', 0)
     if notice <= 30:
         notice_score = 1.0
@@ -233,20 +214,19 @@ def evaluate_behavioral(cand):
         notice_score = 0.5
     else:
         notice_score = 0.2
-        
-    behavior_score = (0.20 * avail_score + 
-                      0.20 * resp_score + 
-                      0.10 * time_score + 
-                      0.15 * interview_score + 
-                      0.15 * activity_score + 
-                      0.10 * apps_score + 
+
+    behavior_score = (0.20 * avail_score +
+                      0.20 * resp_score +
+                      0.10 * time_score +
+                      0.15 * interview_score +
+                      0.15 * activity_score +
+                      0.10 * apps_score +
                       0.10 * notice_score)
     return behavior_score
 
 def evaluate_experience(cand):
     profile = cand.get('profile', {})
     yoe = profile.get('years_of_experience', 0.0)
-    # Target range: 5-9 years.
     if 5.0 <= yoe <= 9.0:
         return 1.0
     elif 4.0 <= yoe <= 10.0:
@@ -262,46 +242,42 @@ def evaluate_company_quality(cand):
     history = cand.get('career_history', [])
     if not history:
         return 0.5
-        
+
     has_product = False
     has_service = False
-    
+
     for job in history:
         company = job.get('company', '').lower()
         industry = job.get('industry', '').lower()
-        
+
         is_service = False
-        # Match company name with known service companies
         if any(sc in company for sc in SERVICE_COMPANIES):
             is_service = True
-        # Match industry keywords
         if any(term in industry for term in ["it services", "information technology & services", "management consulting"]):
             is_service = True
-            
+
         if is_service:
             has_service = True
         else:
             has_product = True
-            
+
     if has_product and not has_service:
         return 1.0
     elif has_product and has_service:
         return 0.7
     elif not has_product and has_service:
-        return 0.1 # Heavy penalty for service-only career
+        return 0.1
     else:
         return 0.5
 
 def generate_reasoning_str(cand, yoe, matched_systems, company_score, notice_days, response_rate, country, willing_to_relocate):
-    # Determine company type description
     if company_score >= 0.9:
         company_type = "product companies"
     elif company_score >= 0.6:
         company_type = "a mix of product and service environments"
     else:
         company_type = "consulting service firms"
-        
-    # Match systems description
+
     if matched_systems:
         sys_str = ", ".join(matched_systems[:2])
         if len(matched_systems) > 2:
@@ -309,13 +285,10 @@ def generate_reasoning_str(cand, yoe, matched_systems, company_score, notice_day
         sys_desc = f"building {sys_str}"
     else:
         sys_desc = "applied machine learning and engineering"
-        
+
     title = cand['profile'].get('current_title', 'AI Engineer')
-    
-    # First sentence: core credentials
     sentence1 = f"{yoe:.1f} years of experience as a {title}, with demonstrated history {sys_desc} at {company_type}."
-    
-    # Second sentence: behavioral and logistical context
+
     strengths = []
     if response_rate > 0.7:
         strengths.append("excellent responsiveness")
@@ -323,7 +296,7 @@ def generate_reasoning_str(cand, yoe, matched_systems, company_score, notice_day
         strengths.append("immediate availability indicator")
     if cand['redrob_signals'].get('github_activity_score', 0) > 40:
         strengths.append("strong open-source contributions")
-        
+
     concerns = []
     if notice_days >= 90:
         concerns.append(f"a {notice_days}-day notice period")
@@ -334,7 +307,7 @@ def generate_reasoning_str(cand, yoe, matched_systems, company_score, notice_day
             concerns.append("potential remote onboarding alignment")
     if company_score <= 0.2:
         concerns.append("service-company only career path")
-        
+
     sentence2 = ""
     if strengths and not concerns:
         sentence2 = f" Backed by {', '.join(strengths)}."
@@ -344,7 +317,7 @@ def generate_reasoning_str(cand, yoe, matched_systems, company_score, notice_day
         sentence2 = f" Shows {', '.join(strengths)}, but with {', '.join(concerns)}."
     else:
         sentence2 = " Strong candidate profile with matching credentials."
-        
+
     return sentence1 + sentence2
 
 def main():
@@ -355,12 +328,11 @@ def main():
 
     print(f"Step 1: Loading candidates from {args.candidates}...")
     candidates = []
-    
-    # Read candidate file
+
     is_gz = args.candidates.endswith('.gz')
     open_func = gzip.open if is_gz else open
     mode = 'rt' if is_gz else 'r'
-    
+
     try:
         with open_func(args.candidates, mode, encoding='utf-8') as f:
             for line in tqdm(f, desc="Reading file"):
@@ -369,23 +341,23 @@ def main():
     except Exception as e:
         print(f"Error reading file: {e}")
         sys.exit(1)
-        
+
     n_total = len(candidates)
     print(f"Successfully loaded {n_total} candidates.")
 
-    print("Step 2: Preparing text documents for TF-IDF...")
+    print("Step 2: Preparing text documents...")
     documents = []
     for cand in tqdm(candidates, desc="Extracting text"):
         profile = cand.get('profile', {})
         headline = profile.get('headline', '')
         summary = profile.get('summary', '')
-        
+
         history_desc_list = []
         for job in cand.get('career_history', []):
             title = job.get('title', '')
             desc = job.get('description', '')
             history_desc_list.append(f"{title}: {desc}")
-            
+
         history_text = " ".join(history_desc_list)
         doc_text = f"{headline} {summary} {history_text}"
         documents.append(doc_text)
@@ -407,62 +379,48 @@ def main():
     lsa_matrix = svd.fit_transform(tfidf_matrix)
     lsa_matrix = normalize(lsa_matrix, copy=False)
 
-    # Condense Job Description text
     condensed_jd = "Senior AI Engineer, embeddings-based retrieval systems, sentence-transformers, BGE, E5, vector databases, hybrid search, Pinecone, Weaviate, Qdrant, Milvus, FAISS, NDCG, MRR, MAP, offline evaluation frameworks, Python"
     jd_tfidf = vectorizer.transform([condensed_jd])
     jd_lsa = normalize(svd.transform(jd_tfidf))
     jd_lsa_vec = jd_lsa[0]
 
-    print("Step 4 - 7: Computing candidate similarity, rules, behavioral and final scores...")
+    print("Step 4 - 7: Computing candidate scores...")
     candidate_scores = []
 
     for i in tqdm(range(n_total), desc="Scoring candidates"):
         cand = candidates[i]
         cid = cand['candidate_id']
-        
-        # Honeypot Check
+
         is_honeypot, hp_reason = detect_honeypot(cand)
         honeypot_penalty = 0.0 if is_honeypot else 1.0
-        
-        # LSA Cosine Similarity (dot product of L2-normalised LSA vectors)
+
+        # LSA cosine similarity (dot product of L2-normalised vectors)
         lsa_score = float(np.dot(lsa_matrix[i], jd_lsa_vec))
         lsa_score = max(0.0, lsa_score)  # clip rare negatives from SVD rotation
-        
-        # Rule-Based Scoring
+
         rule_score, matched_systems = evaluate_rules(cand, documents[i])
-        
-        # Behavioral Scoring
         behavior_score = evaluate_behavioral(cand)
-        
-        # Experience Score
+
         yoe = cand['profile'].get('years_of_experience', 0.0)
         experience_score = evaluate_experience(cand)
-        
-        # Company Quality Score
         company_quality = evaluate_company_quality(cand)
-        
-        # Final Score Formula
-        final_score = (0.30 * lsa_score + 
-                       0.25 * rule_score + 
-                       0.25 * behavior_score + 
-                       0.10 * experience_score + 
+
+        final_score = (0.30 * lsa_score +
+                       0.25 * rule_score +
+                       0.25 * behavior_score +
+                       0.10 * experience_score +
                        0.10 * company_quality)
-        
-        # Apply Honeypot penalty
+
         final_score = final_score * honeypot_penalty
-        
-        # Location modifier (outside India & not willing to relocate)
+
         country = cand['profile'].get('country', '')
         willing_to_relocate = cand['redrob_signals'].get('willing_to_relocate', False)
         location_multiplier = 1.0
         if country.lower() not in ['india', 'in'] and country != '':
-            if willing_to_relocate:
-                location_multiplier = 0.8
-            else:
-                location_multiplier = 0.3
-        
+            location_multiplier = 0.8 if willing_to_relocate else 0.3
+
         final_score = final_score * location_multiplier
-        
+
         candidate_scores.append({
             'candidate_id': cid,
             'cand_obj': cand,
@@ -475,15 +433,14 @@ def main():
         })
 
     print("Step 8: Sorting and Ranking all candidates...")
-    # Sort by final score descending, resolve ties deterministically by candidate_id ascending
     candidate_scores.sort(key=lambda x: (-x['score'], x['candidate_id']))
 
     print("Step 9 & 10: Generating top 100 CSV with custom reasonings...")
     top_100 = candidate_scores[:100]
-    
+
     with open(args.out, 'w', encoding='utf-8') as f:
         f.write("candidate_id,rank,score,reasoning\n")
-        
+
         for rank_idx, cand_score in enumerate(top_100, start=1):
             cand = cand_score['cand_obj']
             cid = cand_score['candidate_id']
@@ -493,10 +450,10 @@ def main():
             company_quality = cand_score['company_quality']
             country = cand_score['country']
             willing_to_relocate = cand_score['willing_to_relocate']
-            
+
             notice_days = cand['redrob_signals'].get('notice_period_days', 0)
             response_rate = cand['redrob_signals'].get('recruiter_response_rate', 0.0)
-            
+
             reasoning = generate_reasoning_str(
                 cand=cand,
                 yoe=yoe,
@@ -507,7 +464,7 @@ def main():
                 country=country,
                 willing_to_relocate=willing_to_relocate
             )
-            
+
             reasoning_escaped = reasoning.replace('"', '""')
             f.write(f'{cid},{rank_idx},{score:.4f},"{reasoning_escaped}"\n')
 
