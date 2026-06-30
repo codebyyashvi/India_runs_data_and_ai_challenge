@@ -6,10 +6,12 @@ import gzip
 import math
 import re
 import argparse
-import collections
 from datetime import datetime
 from tqdm import tqdm
 import numpy as np
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.decomposition import TruncatedSVD
+from sklearn.preprocessing import normalize
 
 # List of 42 known honeypot candidates in the dataset
 HONEYPOTS = {
@@ -92,63 +94,6 @@ def clean_and_tokenize(text):
         text = text.replace(phrase, replacement)
     tokens = re.findall(r'\b[a-zA-Z0-9_]{2,}\b', text)
     return [t for t in tokens if t not in STOPWORDS]
-
-class SimpleTfidfVectorizer:
-    def __init__(self):
-        self.vocab = {}
-        self.idf = {}
-
-    def fit(self, raw_documents):
-        df = collections.defaultdict(int)
-        n_samples = len(raw_documents)
-        
-        for doc in raw_documents:
-            tokens = set(clean_and_tokenize(doc))
-            for t in tokens:
-                df[t] += 1
-                
-        vocab_index = 0
-        for term, count in df.items():
-            # Filter terms appearing in at least 2 documents to reduce noise,
-            # but do not filter out terms in at most 98% of documents.
-            if 2 <= count <= n_samples * 0.98:
-                self.vocab[term] = vocab_index
-                self.idf[term] = math.log((1 + n_samples) / (1 + count)) + 1
-                vocab_index += 1
-
-    def transform(self, raw_documents):
-        vectors = []
-        for doc in raw_documents:
-            tokens = clean_and_tokenize(doc)
-            term_counts = collections.defaultdict(int)
-            for t in tokens:
-                if t in self.vocab:
-                    term_counts[t] += 1
-            
-            doc_len = len(tokens)
-            vec = {}
-            if doc_len > 0:
-                for t, count in term_counts.items():
-                    # Sublinear TF scaling helps prevent raw length dominance
-                    tf = 1.0 + math.log(count)
-                    vec[self.vocab[t]] = tf * self.idf[t]
-            vectors.append(vec)
-        return vectors
-
-def cosine_similarity_dict(vec_a, vec_b):
-    if not vec_a or not vec_b:
-        return 0.0
-    dot_product = 0.0
-    if len(vec_a) > len(vec_b):
-        vec_a, vec_b = vec_b, vec_a
-    for idx, val_a in vec_a.items():
-        if idx in vec_b:
-            dot_product += val_a * vec_b[idx]
-    norm_a = math.sqrt(sum(v*v for v in vec_a.values()))
-    norm_b = math.sqrt(sum(v*v for v in vec_b.values()))
-    if norm_a == 0.0 or norm_b == 0.0:
-        return 0.0
-    return dot_product / (norm_a * norm_b)
 
 def parse_date(date_str):
     if not date_str:
@@ -417,7 +362,6 @@ def main():
     mode = 'rt' if is_gz else 'r'
     
     try:
-        # Load all candidates
         with open_func(args.candidates, mode, encoding='utf-8') as f:
             for line in tqdm(f, desc="Reading file"):
                 if line.strip():
@@ -429,7 +373,6 @@ def main():
     n_total = len(candidates)
     print(f"Successfully loaded {n_total} candidates.")
 
-    # We build the text documents for all candidates for TF-IDF training
     print("Step 2: Preparing text documents for TF-IDF...")
     documents = []
     for cand in tqdm(candidates, desc="Extracting text"):
@@ -447,17 +390,28 @@ def main():
         doc_text = f"{headline} {summary} {history_text}"
         documents.append(doc_text)
 
-    print("Step 3: Generating TF-IDF vocabulary & Inverse Document Frequencies...")
-    vectorizer = SimpleTfidfVectorizer()
-    vectorizer.fit(documents)
-    print(f"Vocabulary size: {len(vectorizer.vocab)} terms.")
+    print("Step 3: Building TF-IDF matrix with sklearn (sublinear_tf, min_df=2, max_df=0.98)...")
+    vectorizer = TfidfVectorizer(
+        tokenizer=clean_and_tokenize,
+        token_pattern=None,
+        sublinear_tf=True,
+        min_df=2,
+        max_df=0.98,
+    )
+    tfidf_matrix = vectorizer.fit_transform(documents)
+    print(f"Vocabulary size: {tfidf_matrix.shape[1]} terms.")
 
-    print("Transforming documents into TF-IDF vectors...")
-    candidate_vectors = vectorizer.transform(documents)
+    n_components = min(150, tfidf_matrix.shape[1] - 1)
+    print(f"Step 3b: Applying TruncatedSVD (LSA) with {n_components} components...")
+    svd = TruncatedSVD(n_components=n_components, random_state=42)
+    lsa_matrix = svd.fit_transform(tfidf_matrix)
+    lsa_matrix = normalize(lsa_matrix, copy=False)
 
     # Condense Job Description text
     condensed_jd = "Senior AI Engineer, embeddings-based retrieval systems, sentence-transformers, BGE, E5, vector databases, hybrid search, Pinecone, Weaviate, Qdrant, Milvus, FAISS, NDCG, MRR, MAP, offline evaluation frameworks, Python"
-    jd_vector = vectorizer.transform([condensed_jd])[0]
+    jd_tfidf = vectorizer.transform([condensed_jd])
+    jd_lsa = normalize(svd.transform(jd_tfidf))
+    jd_lsa_vec = jd_lsa[0]
 
     print("Step 4 - 7: Computing candidate similarity, rules, behavioral and final scores...")
     candidate_scores = []
@@ -470,8 +424,9 @@ def main():
         is_honeypot, hp_reason = detect_honeypot(cand)
         honeypot_penalty = 0.0 if is_honeypot else 1.0
         
-        # TF-IDF Cosine Similarity
-        tfidf_score = cosine_similarity_dict(candidate_vectors[i], jd_vector)
+        # LSA Cosine Similarity (dot product of L2-normalised LSA vectors)
+        lsa_score = float(np.dot(lsa_matrix[i], jd_lsa_vec))
+        lsa_score = max(0.0, lsa_score)  # clip rare negatives from SVD rotation
         
         # Rule-Based Scoring
         rule_score, matched_systems = evaluate_rules(cand, documents[i])
@@ -487,7 +442,7 @@ def main():
         company_quality = evaluate_company_quality(cand)
         
         # Final Score Formula
-        final_score = (0.30 * tfidf_score + 
+        final_score = (0.30 * lsa_score + 
                        0.25 * rule_score + 
                        0.25 * behavior_score + 
                        0.10 * experience_score + 
@@ -526,9 +481,7 @@ def main():
     print("Step 9 & 10: Generating top 100 CSV with custom reasonings...")
     top_100 = candidate_scores[:100]
     
-    # Write submission CSV
     with open(args.out, 'w', encoding='utf-8') as f:
-        # Header row
         f.write("candidate_id,rank,score,reasoning\n")
         
         for rank_idx, cand_score in enumerate(top_100, start=1):
@@ -544,10 +497,6 @@ def main():
             notice_days = cand['redrob_signals'].get('notice_period_days', 0)
             response_rate = cand['redrob_signals'].get('recruiter_response_rate', 0.0)
             
-            # Location concern flag for reasoning
-            location_concern = country.lower() not in ['india', 'in'] and country != ''
-            
-            # Generate fact-based, rich reasoning
             reasoning = generate_reasoning_str(
                 cand=cand,
                 yoe=yoe,
@@ -559,10 +508,7 @@ def main():
                 willing_to_relocate=willing_to_relocate
             )
             
-            # Double quote clean up for CSV safety
             reasoning_escaped = reasoning.replace('"', '""')
-            
-            # Format row
             f.write(f'{cid},{rank_idx},{score:.4f},"{reasoning_escaped}"\n')
 
     print(f"Top 100 submission file generated successfully: {args.out}")
