@@ -41,7 +41,7 @@ graph TD
     D --> D7[Location Scorer: Geographic relocation alignment]
     D --> D8[Trustworthiness Scorer: Timeline & Honeypot detection]
     
-    D1 & D2 & D3 & D4 & D5 & D6 --> E[Composite Score Weighted Sum]
+    D1 & D2 & D3 & D4 & D5 & D6 & D7 & D8 --> E[Composite Score Weighted Sum]
     E --> F[Apply Multipliers: Location & Trustworthiness]
     F --> G[Step 4: Sorting & Ranking]
     G --> H[Step 5: Fact-Based, Non-Templated Reasoning Generator]
