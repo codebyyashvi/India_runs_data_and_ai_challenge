@@ -1,0 +1,34 @@
+team_name: "Breakers"
+
+primary_contact:
+  name: "Yashvi Khatri"
+  email: "yashvikhatri26@gmail.com"
+  phone: "+919313174260"
+
+github_repository: "https://github.com/codebyyashvi/India_runs_data_and_ai_challenge"
+
+sandbox_demo: "https://colab.research.google.com/drive/1noD3t_Dbn3WewSSx0ZsbMZwHC6Msxepk?usp=sharing"
+
+ai_tools_declared:
+  - ChatGPT
+  - Claude
+
+compute_environment: "Windows 10, Intel Core i7, 16GB RAM, Python 3.11"
+
+team_members:
+  - name: "Yashvi Khatri"
+    email: "yashvikhatri26@gmail.com"
+  - name: "Diya Gupta"
+    email: "gdiya2646@gmail.com"
+  - name: "Jenil Parmar"
+    email: "jenilparmar94091@gmail.com"
+  - name: "Patchigolla Chinmayee"
+    email: "chinmayee05rao@gmail.com"
+
+methodology_summary: >
+  Our system uses an offline, CPU-efficient multi-scorer pipeline designed to rank candidates within a strict 5-minute constraint.
+  First, a custom concept dictionary standardizes terminology, and skills are validated by checking their presence in career histories to prevent keyword-stuffing.
+  Second, a Multi-Text TF-IDF matcher calculates technical similarity across three profile segments (career history, summary, and skills).
+  Third, candidates are scored across modular dimensions: JD Alignment (8 technical concepts and experience band scaling), Company Quality (startup/product experience vs. service-firm penalty), Growth (career progression velocity), Availability (nonlinear notice period penalty), and Location (India-based priority).
+  Fourth, a Trustworthiness Filter detects chronological/logical resume anomalies and honeypots, immediately penalizing them to 0.0.
+  Finally, the top 100 candidates are ranked, and a non-templated, fact-based reasoning generator compiles a 2-sentence justification for each.
