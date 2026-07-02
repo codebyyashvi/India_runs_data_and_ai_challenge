@@ -24,87 +24,80 @@ python rank.py --candidates candidates.jsonl --out submission.csv
 
 ## 🏗️ System Architecture
 
-To process **100,000 candidates** in **under 5 minutes** on a single CPU, the system uses an optimized, deterministic multi-factor pipeline:
+To process **100,000 candidates** in **under 5 minutes** on a single CPU, the system uses an optimized, deterministic multi-scorer pipeline:
 
 ```mermaid
 graph TD
-    A[100,000 Candidates in candidates.jsonl] --> B[Step 1: Text Concatenation & Tokenization]
-    B --> C[Step 2: Custom TF-IDF Fitting & Transformation]
-    C --> D[Step 3: Cosine Similarity vs. Job Description]
-    C --> E[Step 4: Heuristic Rule-Based Scoring]
-    C --> F[Step 5: Behavioral Engagement Evaluation]
-    C --> G[Step 6: Experience & Company Quality Checks]
-    D & E & F & G --> H[Step 7: Composite Score Calculation]
-    H --> I[Step 8: Location & Relocation Adjustments]
-    I --> J[Step 9: Honeypot & Anomaly Filtering]
-    J --> K[Step 10: Sorting, Ranking & Fact-Based Reasoning]
-    K --> L[Output: Top 100 candidates in submission.csv]
+    A[100,000 Candidates in candidates.jsonl] --> B[Step 1: Get Validated Skills]
+    B --> C[Step 2: Custom TF-IDF Fitting & Multi-segment Transformation]
+    C --> D[Step 3: Score 8 Modular Components]
+    
+    D --> D1[Technical Scorer: Multi-text TF-IDF Cosine Similarity]
+    D --> D2[JD Alignment: 8 conceptual dimensions & experience band]
+    D --> D3[Behavioral Scorer: Linear engagement signals]
+    D --> D4[Availability Scorer: Non-linear hiring probability]
+    D --> D5[Company Quality Scorer: Product/Startup/Consulting classification]
+    D --> D6[Growth Scorer: Chronological role progression & velocity]
+    D --> D7[Location Scorer: Geographic relocation alignment]
+    D --> D8[Trustworthiness Scorer: Timeline & Honeypot detection]
+    
+    D1 & D2 & D3 & D4 & D5 & D6 & D7 & D8 --> E[Composite Score Weighted Sum]
+    E --> F[Apply Multipliers: Location & Trustworthiness]
+    F --> G[Step 4: Sorting & Ranking]
+    G --> H[Step 5: Fact-Based, Non-Templated Reasoning Generator]
+    H --> I[Output: Top 100 candidates in submission.csv]
 ```
 
 ---
 
 ## 🛠️ Key Technical Components
 
-### 1. Custom Text Normalization & Tokenization
-To capture multi-word industry terminology without the overhead of heavy NLP models, `rank.py` performs custom cleaning:
-*   **Phrase Normalization**: Important multi-word concepts are collapsed into single tokens (e.g., `"vector databases"` $\rightarrow$ `vector_databases`, `"A/B testing"` $\rightarrow$ `ab_testing`, `"production machine learning"` $\rightarrow$ `production_ml`).
-*   **Stopword Filtering**: Standard English stopwords are removed to eliminate grammatical noise.
-*   **Text Representation**: A consolidated text document is created for each candidate by joining their `headline`, `summary`, and `career_history` (job titles and descriptions).
+### 1. Skill Validation & Concept Matching
+To eliminate resume stuffing and ensure candidates actually have hands-on experience, the system implements:
+*   **Validated Skills**: Skills listed in the profile's skill section are only allowed to contribute if their name or concept synonyms are found in the candidate's actual job descriptions (`career_history`).
+*   **Concept Dictionary**: Standardizes terminology across synonyms for 7 technical dimensions: *Python*, *Retrieval*, *Evaluation*, *Vector DB*, *Production ML*, *Ranking*, and *Recommendation*.
 
-### 2. Custom TF-IDF Vectorizer
-Instead of loading heavy, external deep learning packages, `rank.py` uses a custom-built, highly-optimized `SimpleTfidfVectorizer`:
-*   **DF Filtering**: Ignores terms appearing in $< 2$ documents (to drop rare typos) or in $> 98\%$ of documents (to drop overly common words), reducing the vocabulary size and memory footprint.
-*   **Sublinear TF Scaling**: Replaces raw term frequencies with $1 + \log(\text{count})$ to prevent long profiles with repetitive keywords from dominating.
-*   **Sparse Cosine Similarity**: Compares each candidate's sparse TF-IDF vector against a condensed, keyword-rich representation of the Job Description.
+### 2. Multi-Text TF-IDF (Technical Scorer)
+The TF-IDF check compares three separate candidate text segments against the Job Description:
+*   **Career History** ($60\%$ weight)
+*   **Profile Summary & Headline** ($20\%$ weight)
+*   **Validated Skills** ($20\%$ weight)
+This ensures career descriptions dominate the match rather than simple skill list keyword-stuffing.
 
-### 3. Adversarial Trap & Honeypot Detection
-The dataset contains **42 known honeypot candidates** and adversarial trap profiles. The system implements programmatic checks (`detect_honeypot`) to automatically apply a zero-score penalty (disqualification) to profiles that match:
-1.  **Job Duration Mismatch**: Any job duration in career history exceeds the candidate's total years of experience (with a $0.5$ year tolerance).
-2.  **Expert Skills with Zero Duration**: Candidate claims `"expert"` proficiency in skills but has `duration_months == 0` for all of them.
-3.  **Skill Contradiction**: Candidate claims `"expert"` or `"advanced"` proficiency, but has $\le 2$ months of experience.
-4.  **Excessive Expertise**: Candidate lists $\ge 10$ expert skills but has $\le 3$ total years of experience.
-5.  **Salary Anomalies**: Minimum expected salary is higher than the maximum expected salary.
-6.  **Unrealistic Career Progression**: Candidate lists $\ge 3$ senior/leadership roles (e.g., Manager, Director, Lead) in their history despite having $\le 2.0$ total years of experience.
+### 3. Multi-Factor Modular Scoring Formula
 
-### 4. Multi-Factor Scoring Formula
-The final score is a weighted composite of text similarity, technical rules, behavioral signals, experience levels, and company quality:
+The final score is computed as:
 
-$$\text{Final Score} = \left( 0.30 \times S_{\text{tfidf}} + 0.25 \times S_{\text{rule}} + 0.25 \times S_{\text{behavior}} + 0.10 \times S_{\text{exp}} + 0.10 \times S_{\text{company}} \right) \times P_{\text{location}} \times P_{\text{honeypot}}$$
+$$\text{Final Score} = \left( \sum_{i} w_i \times S_i \right) \times S_{\text{location}} \times S_{\text{trustworthiness}}$$
 
-#### A. TF-IDF Similarity ($30\%$ Weight)
-*   Calculates the cosine similarity between the candidate's custom TF-IDF vector and the Job Description vector.
+#### A. Modular Component Weights ($\sum w_i = 1.0$)
+*   **Technical Scorer** ($20\%$ weight): Multi-text TF-IDF similarity.
+*   **JD Alignment Scorer** ($35\%$ weight): Evaluates 8 separate conceptual dimensions:
+    *   *Python*, *Retrieval*, *Evaluation*, *Vector DB*, *Production ML*, *Ranking*, *Product Engineering*, and *Startup Fit*.
+    *   Also scales by alignment to the target experience range of 5–9 years.
+*   **Linear Behavioral Scorer** ($10\%$ weight): Weighted average of profile completeness, response speed, recent active login, applications, and GitHub contributions.
+*   **Nonlinear Availability Scorer** ($15\%$ weight): Computes hiring probability by applying joint probability multipliers to flags like `open_to_work`, `recruiter_response_rate` (quadratic penalty), and `notice_period_days` (heavy penalty steps if $>90$ days).
+*   **Company Quality Scorer** ($10\%$ weight): Classifies company roles into E-commerce/Marketplace, AI Startup, Startup, Research, Product, and IT Services/Consulting. IT-services-only career paths are penalized down to a score of $0.1$.
+*   **Growth / Progression Scorer** ($10\%$ weight): Checks chronological career progression, penalizing title velocity inflation (e.g. "Director" with $<4.0$ YoE) and domain switching from non-technical to senior tech roles.
 
-#### B. Rule-Based Match ($25\%$ Weight)
-*   Evaluates the presence of five core technical competency areas required by the JD: **Retrieval Systems**, **Recommendation Engines**, **Vector Databases**, **Evaluation Frameworks (NDCG/MRR/MAP)**, and **Production ML Pipelines (MLOps/Deployment)**.
+#### B. Location Multiplier
+*   $1.0$ for India-based.
+*   $0.8$ for foreign-based willing to relocate.
+*   $0.3$ for foreign-based unwilling to relocate.
 
-#### C. Behavioral Scorer ($25\%$ Weight)
-*   Leverages the `redrob_signals` object to compute candidate responsiveness and reliability:
-    *   **Availability**: `open_to_work_flag` (1.0 if True, 0.5 if False) (weight: $20\%$)
-    *   **Recruiter Response Rate**: `recruiter_response_rate` (weight: $20\%$)
-    *   **Response Speed**: Sigmoid penalty on `avg_response_time_hours` (weight: $10\%$)
-    *   **Interview Reliability**: `interview_completion_rate` (weight: $15\%$)
-    *   **Activity Date Recency**: Exponential decay on `last_active_date` relative to the baseline date `2026-06-15` (weight: $15\%$)
-    *   **Job Seeking Activity**: Normalized count of `applications_submitted_30d` (weight: $10\%$)
-    *   **Notice Period**: 1.0 for $\le 30$ days, decreasing down to 0.2 for $> 90$ days (weight: $10\%$)
+#### C. Trustworthiness Scorer (Honeypot Filter)
+A strict boolean check ($1.0$ or $0.0$) looking for chronological and structural resume anomalies:
+1.  **Job Duration Mismatch**: A single job duration exceeds total YoE + 0.5.
+2.  **Expert Skills with Zero Duration**: Claiming expert level but having 0 duration on all expert skills.
+3.  **Skill Contradiction**: Claiming expert/advanced level with $\le 2$ months experience.
+4.  **Excessive Expertise**: Claiming $\ge 10$ expert skills with $\le 3.0$ YoE.
+5.  **Salary Anomalies**: Expected minimum salary is greater than the maximum.
+6.  **Unrealistic Career Progression**: $\ge 3$ senior titles with $\le 2.0$ YoE.
+7.  **Future Dates**: Start or end date in the future ($> 2026-06-15$), or job start date after end date.
+8.  **Job Overlaps**: $\ge 3$ concurrent full-time jobs.
+9.  **Education Incoherence**: Starting work $>12$ years before highest degree completion (when YoE is small).
 
-#### D. Years of Experience ($10\%$ Weight)
-*   Scores candidates based on their total years of experience against the ideal target of **5-9 years**:
-    *   5–9 years: $1.0$
-    *   4–10 years: $0.8$
-    *   3–12 years: $0.5$
-    *   2–15 years: $0.3$
-    *   Outside: $0.1$
-
-#### E. Company Quality ($10\%$ Weight)
-*   Classifies previous employers based on company names and industry tags to distinguish product companies from service/consulting providers:
-    *   **Product-Only History**: $1.0$ score
-    *   **Mixed Product/Service**: $0.7$ score
-    *   **Service/Consulting-Only** (e.g., TCS, Infosys, Wipro, Accenture, Cognizant): Penalized with a $0.1$ score (highly penalized per the JD requirement).
-
-#### F. Location & Relocation Multiplier
-*   The job requires candidates to be based in India. If the candidate is located abroad and:
-    *   Is willing to relocate: $0.8$ multiplier.
-    *   Is not willing to relocate: $0.3$ multiplier.
+If any of these triggers, the candidate's score is set to $0.0$, disqualifying them immediately.
 
 ---
 
